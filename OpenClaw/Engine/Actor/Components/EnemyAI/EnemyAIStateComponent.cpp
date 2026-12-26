@@ -1182,7 +1182,9 @@ bool BaseAttackAIStateComponent::VCanEnter()
     // Since the first found actor is picked
 
     // TODO: Revisit this if enemy ever has more than one attack action per AttackAIStateComponent
-    EnemyAttackAction& action = *m_AttackActions[m_CurrentAttackActionIdx];
+    // Index points past the last action after the last attack frame, until its animation finishes
+    const int actionIdx = m_CurrentAttackActionIdx < (int)m_AttackActions.size() ? m_CurrentAttackActionIdx : 0;
+    EnemyAttackAction& action = *m_AttackActions[actionIdx];
 
     // Check if enemy is within line of sight
     Point fromPoint = m_pOwner->GetPositionComponent()->GetPosition() + action.agroSensorFixture.offset;
