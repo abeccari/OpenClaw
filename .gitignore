@@ -32,3 +32,5 @@ Build_Release/vim.exe.stackdump
 *.iobj
 *.ipdb
 *.exp
+Scripts/pack_rez.py
+Scripts/verify_rez.py
