@@ -407,6 +407,12 @@ void ClawControllableComponent::VOnStartFalling()
 
 void ClawControllableComponent::VOnLandOnGround(float fromHeight)
 {
+    // Death tiles also count as ground, their foot contact can come just after the deadly one
+    if (m_State == ClawState_Dying)
+    {
+        return;
+    }
+
     if (fromHeight > g_pApp->GetGlobalOptions()->clawMinFallHeight)
     {
         SetMovementAnimation("land");
@@ -1008,11 +1014,21 @@ void ClawControllableComponent::VOnAnimationLooped(Animation* pAnimation)
         shared_ptr<LifeComponent> pClawLifeComponent = MakeStrongPtr(m_pOwner->GetComponent<LifeComponent>());
         assert(pClawLifeComponent != nullptr);
 
+        const int remainingLives = pClawLifeComponent->GetLives() - 1;
         shared_ptr<EventData_Claw_Died> pEvent(new EventData_Claw_Died(
             m_pOwner->GetGUID(), 
             m_pPositionComponent->GetPosition(), 
-            pClawLifeComponent->GetLives() - 1));
+            remainingLives));
         IEventMgr::Get()->VTriggerEvent(pEvent);
+
+        // Game over, there is no respawn. Leave Claw dead behind the game over screen
+        if (remainingLives < 0)
+        {
+            pAnimation->SetAnimationFrame(pAnimation->GetAnimFramesSize() - 1);
+            m_pRenderComponent->SetImage(pAnimation->GetCurrentAnimationFrame()->imageName);
+            pAnimation->Pause();
+            return;
+        }
 
         SetCurrentPhysicsState();
         m_pPhysicsComponent->RestoreGravityScale();

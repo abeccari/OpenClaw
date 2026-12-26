@@ -26,5 +26,5 @@
     <TopLadderEnds>
         <TopLadderEnd tileId="16" offsetX="0" offsetY="50" />
     </TopLadderEnds>
-    <TileDeathEffect type="LiqudSplash" offsetX="0" offsetY="-42" />
+    <TileDeathEffect type="LiquidSplash" offsetX="0" offsetY="-42" />
 </LevelMetadata>
