@@ -11,6 +11,7 @@
 #include "ControllerComponents/HealthComponent.h"
 #include "ControllerComponents/LifeComponent.h"
 #include "FollowableComponent.h"
+#include "PowderKegComponent.h"
 
 #include "../../GameApp/BaseGameApp.h"
 #include "../../GameApp/BaseGameLogic.h"
@@ -21,6 +22,10 @@
 
 const char* ControllableComponent::g_Name = "ControllableComponent";
 const char* ClawControllableComponent::g_Name = "ClawControllableComponent";
+
+// Position of the keg relative to Claw who is looking right, in pixels
+static const Point CARRIED_KEG_OFFSET(-6, -73);
+static const Point RELEASED_KEG_OFFSET(30, -35);
 
 ControllableComponent::ControllableComponent()
     :
@@ -86,6 +91,8 @@ ClawControllableComponent::ClawControllableComponent()
     m_TakeDamageTimeLeftMs = 0;
     m_bIsInBossFight = false;
     m_ThrowingTime = 0;
+    m_KegToLiftId = INVALID_ACTOR_ID;
+    m_CarriedKegId = INVALID_ACTOR_ID;
 
     IEventMgr::Get()->VAddListener(MakeDelegate(this, &ClawControllableComponent::BossFightStartedDelegate), EventData_Boss_Fight_Started::sk_EventType);
     IEventMgr::Get()->VAddListener(MakeDelegate(this, &ClawControllableComponent::BossFightEndedDelegate), EventData_Boss_Fight_Ended::sk_EventType);
@@ -227,8 +234,11 @@ void ClawControllableComponent::VPostPostInit()
 
 void ClawControllableComponent::VUpdate(uint32 msDiff)
 {
-    if (m_State == ClawState_Standing ||
-        m_State == ClawState_Idle)
+    UpdateCarriedKeg();
+
+    if ((m_State == ClawState_Standing ||
+        m_State == ClawState_Idle) &&
+        !VIsCarryingObject())
     {
         m_IdleTime += msDiff;
         if (m_IdleTime > g_pApp->GetGlobalOptions()->idleSoundQuoteIntervalMs)
@@ -291,7 +301,7 @@ void ClawControllableComponent::VUpdate(uint32 msDiff)
             double cameraOffsetSpeed = -1.0 * (g_pApp->GetGlobalOptions()->lookUpOrDownSpeed / 1000.0);
             pCamera->AddCameraOffsetY(cameraOffsetSpeed * msDiff);
         }
-        m_pClawAnimationComponent->SetAnimation("lookup");
+        SetMovementAnimation("lookup");
     }
     else
     {
@@ -332,7 +342,7 @@ void ClawControllableComponent::VUpdate(uint32 msDiff)
 
     if (m_bFrozen)
     {
-        m_pClawAnimationComponent->SetAnimation("stand");
+        SetMovementAnimation("stand");
         m_IdleTime = 0;
         m_LookingUpTime = 0;
         m_DuckingTime = 0;
@@ -385,12 +395,13 @@ void ClawControllableComponent::VUpdate(uint32 msDiff)
 void ClawControllableComponent::VOnStartFalling()
 {
     if (m_State == ClawState_JumpShooting ||
-        m_State == ClawState_JumpAttacking)
+        m_State == ClawState_JumpAttacking ||
+        m_State == ClawState_Throwing)
     {
         return;
     }
 
-    m_pClawAnimationComponent->SetAnimation("fall");
+    SetMovementAnimation("fall");
     m_State = ClawState_Falling;
 }
 
@@ -398,11 +409,11 @@ void ClawControllableComponent::VOnLandOnGround(float fromHeight)
 {
     if (fromHeight > g_pApp->GetGlobalOptions()->clawMinFallHeight)
     {
-        m_pClawAnimationComponent->SetAnimation("land");
+        SetMovementAnimation("land");
     }
     else
     {
-        m_pClawAnimationComponent->SetAnimation("stand");
+        SetMovementAnimation("stand");
 
         SoundInfo soundInfo(SOUND_CLAW_LAND_SHORT);
         soundInfo.soundVolume = 150;
@@ -417,12 +428,13 @@ void ClawControllableComponent::VOnStartJumping()
 {
     if (m_State == ClawState_JumpShooting ||
         m_State == ClawState_JumpAttacking ||
+        m_State == ClawState_Throwing ||
         m_bFrozen)
     {
         return;
     }
 
-    m_pClawAnimationComponent->SetAnimation("jump");
+    SetMovementAnimation("jump");
     m_State = ClawState_Jumping;
 }
 
@@ -450,7 +462,7 @@ void ClawControllableComponent::VOnStopMoving()
 
     if (m_pClawAnimationComponent->GetCurrentAnimationName() != "land")
     {
-        m_pClawAnimationComponent->SetAnimation("stand");
+        SetMovementAnimation("stand");
     }
     
     m_State = ClawState_Standing;
@@ -463,7 +475,7 @@ void ClawControllableComponent::VOnRun()
     {
         return;
     }
-    m_pClawAnimationComponent->SetAnimation("walk");
+    SetMovementAnimation("walk");
     m_LookingUpTime = 0;
     m_DuckingTime = 0;
     m_State = ClawState_Walking;
@@ -507,6 +519,12 @@ void ClawControllableComponent::VOnStopClimbing()
 
 void ClawControllableComponent::OnAttack()
 {
+    if (VIsCarryingObject())
+    {
+        ThrowCarriedKeg();
+        return;
+    }
+
     if (IsAttackingOrShooting() ||
         m_State == ClawState_Climbing ||
         m_State == ClawState_TakingDamage ||
@@ -583,6 +601,7 @@ void ClawControllableComponent::OnAttack()
 void ClawControllableComponent::OnFire(bool outOfAmmo)
 {
     if (IsAttackingOrShooting() ||
+        VIsCarryingObject() ||
         m_State == ClawState_Climbing ||
         m_State == ClawState_Dying || 
         m_State == ClawState_TakingDamage ||
@@ -732,6 +751,8 @@ bool ClawControllableComponent::CanMove()
         m_State == ClawState_DuckShooting ||
         m_State == ClawState_TakingDamage ||
         m_State == ClawState_Frozen ||
+        m_State == ClawState_Lifting ||
+        (m_State == ClawState_Throwing && !m_pPhysicsComponent->IsInAir()) ||
         m_pClawAnimationComponent->GetCurrentAnimationName() == "land" ||
         (m_LookingUpTime > g_pApp->GetGlobalOptions()->startLookUpOrDownTime) ||
         m_bFrozen)
@@ -761,12 +782,12 @@ void ClawControllableComponent::SetCurrentPhysicsState()
 {
     if (m_pPhysicsComponent->IsFalling())
     {
-        m_pClawAnimationComponent->SetAnimation("fall");
+        SetMovementAnimation("fall");
         m_State = ClawState_Falling;
     }
     else if (m_pPhysicsComponent->IsJumping())
     {
-        m_pClawAnimationComponent->SetAnimation("jump");
+        SetMovementAnimation("jump");
         m_State = ClawState_Jumping;
     }
     else if (IsDucking())
@@ -776,7 +797,7 @@ void ClawControllableComponent::SetCurrentPhysicsState()
     }
     else if (m_pPhysicsComponent->IsOnGround())
     {
-        m_pClawAnimationComponent->SetAnimation("stand");
+        SetMovementAnimation("stand");
         m_State = ClawState_Standing;
     }
     else if (m_State == ClawState_HoldingRope)
@@ -787,7 +808,7 @@ void ClawControllableComponent::SetCurrentPhysicsState()
     }
     else
     {
-        m_pClawAnimationComponent->SetAnimation("fall");
+        SetMovementAnimation("fall");
         m_State = ClawState_Standing;
         //LOG_ERROR("Unknown physics state. Assume falling");
     }
@@ -961,6 +982,18 @@ void ClawControllableComponent::VOnAnimationFrameChanged(Animation* pAnimation, 
         }
     }
 
+    // Claw grabs the keg on the second frame, he is reaching for it on the first one
+    if (animName == "lift" && m_State == ClawState_Lifting && pNewFrame->idx == 1)
+    {
+        if (PowderKegComponent* pKeg = PowderKegComponent::FindKeg(m_KegToLiftId))
+        {
+            pKeg->Lift();
+            m_CarriedKegId = m_KegToLiftId;
+            UpdateCarriedKeg();
+        }
+        m_KegToLiftId = INVALID_ACTOR_ID;
+    }
+
     if (animName == "lookup" && pAnimation->IsAtLastAnimFrame())
     {
         pAnimation->Pause();
@@ -990,6 +1023,11 @@ void ClawControllableComponent::VOnAnimationLooped(Animation* pAnimation)
     {
         SetCurrentPhysicsState();
     }
+    else if ((animName == "lift" && m_State == ClawState_Lifting) ||
+             (animName == "throw" && m_State == ClawState_Throwing))
+    {
+        SetCurrentPhysicsState();
+    }
     else if (animName == "land")
     {
         m_pClawAnimationComponent->SetAnimation("stand");
@@ -1003,12 +1041,141 @@ bool ClawControllableComponent::IsAttackingOrShooting()
         m_State == ClawState_DuckShooting ||
         m_State == ClawState_Attacking ||
         m_State == ClawState_DuckAttacking ||
-        m_State == ClawState_JumpAttacking)
+        m_State == ClawState_JumpAttacking ||
+        m_State == ClawState_Lifting ||
+        m_State == ClawState_Throwing)
     {
         return true;
     }
 
     return false;
+}
+
+void ClawControllableComponent::SetMovementAnimation(const std::string& animationName)
+{
+    if (!VIsCarryingObject())
+    {
+        m_pClawAnimationComponent->SetAnimation(animationName);
+    }
+    else
+    {
+        // There are only two animations with a carried object
+        m_pClawAnimationComponent->SetAnimation(animationName == "walk" ? "liftwalk" : "lift2");
+    }
+}
+
+void ClawControllableComponent::OnLift()
+{
+    if (m_bFrozen)
+    {
+        return;
+    }
+
+    if (VIsCarryingObject())
+    {
+        ThrowCarriedKeg();
+        return;
+    }
+
+    if ((m_State != ClawState_Standing &&
+        m_State != ClawState_Walking &&
+        m_State != ClawState_Idle) ||
+        m_pPhysicsComponent->IsInAir() ||
+        !CanMove())
+    {
+        return;
+    }
+
+    if (PowderKegComponent* pKeg = PowderKegComponent::FindLiftableKeg(m_pPositionComponent->GetPosition(), m_Direction))
+    {
+        m_KegToLiftId = pKeg->GetActorId();
+        m_pClawAnimationComponent->SetAnimation("lift");
+        m_State = ClawState_Lifting;
+    }
+}
+
+void ClawControllableComponent::UpdateCarriedKeg()
+{
+    if (!VIsCarryingObject())
+    {
+        return;
+    }
+
+    PowderKegComponent* pKeg = PowderKegComponent::FindKeg(m_CarriedKegId);
+    if (pKeg == NULL)
+    {
+        m_CarriedKegId = INVALID_ACTOR_ID;
+        return;
+    }
+
+    // State is checked here instead of dropping the keg right when Claw gets hurt, because that
+    // happens in collision callbacks and physics bodies cannot be changed there
+    if (m_State == ClawState_TakingDamage ||
+        m_State == ClawState_Dying ||
+        m_State == ClawState_Frozen)
+    {
+        m_CarriedKegId = INVALID_ACTOR_ID;
+        pKeg->Drop(GetKegReleasePosition(false));
+        return;
+    }
+
+    Point offset = CARRIED_KEG_OFFSET;
+    if (m_Direction == Direction_Left)
+    {
+        offset.x *= -1.0;
+    }
+    pKeg->SetCarriedPosition(m_pPositionComponent->GetPosition() + offset);
+}
+
+void ClawControllableComponent::ThrowCarriedKeg()
+{
+    if (m_bFrozen ||
+        m_State == ClawState_Lifting ||
+        m_State == ClawState_TakingDamage ||
+        m_State == ClawState_Dying ||
+        m_State == ClawState_Frozen)
+    {
+        return;
+    }
+
+    PowderKegComponent* pKeg = PowderKegComponent::FindKeg(m_CarriedKegId);
+    m_CarriedKegId = INVALID_ACTOR_ID;
+    if (pKeg == NULL)
+    {
+        return;
+    }
+
+    pKeg->Throw(GetKegReleasePosition(true), m_Direction);
+
+    m_pClawAnimationComponent->SetAnimation("throw");
+    m_State = ClawState_Throwing;
+
+    IEventMgr::Get()->VTriggerEvent(IEventDataPtr(
+        new EventData_Request_Play_Sound(SoundInfo(SOUND_CLAW_THROW))));
+}
+
+// Keg is released at the height of Claw's body. If it was released from above his head, it could end up
+// inside of a ceiling and it would fly over nearby enemies.
+Point ClawControllableComponent::GetKegReleasePosition(bool isThrown)
+{
+    const Point clawPosition = m_pPositionComponent->GetPosition();
+    Point offset(0, RELEASED_KEG_OFFSET.y);
+
+    if (isThrown)
+    {
+        offset.x = m_Direction == Direction_Left ? -RELEASED_KEG_OFFSET.x : RELEASED_KEG_OFFSET.x;
+
+        // Do not put the keg into a wall Claw is facing
+        const double kegHalfWidth = 24.0;
+        const Point reach(offset.x + (offset.x < 0 ? -kegHalfWidth : kegHalfWidth), 0);
+        const Point from = clawPosition + Point(0, offset.y);
+        if (g_pApp->GetGameLogic()->VGetGamePhysics()->VRayCast(from, from + reach, CollisionFlag_Solid).foundIntersection)
+        {
+            offset.x = 0;
+        }
+    }
+
+    return clawPosition + offset;
 }
 
 void ClawControllableComponent::VOnHealthBelowZero(DamageType damageType, int sourceActorId)

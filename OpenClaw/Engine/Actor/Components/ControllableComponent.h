@@ -53,6 +53,8 @@ public:
 
     virtual bool IsClimbing() = 0;
 
+    virtual bool VIsCarryingObject() { return false; }
+
     virtual void SetFrozen(bool frozen) { m_bFrozen = frozen; }
 
     void SetMaxJumpHeight(int maxJumpHeight) { m_MaxJumpHeight = maxJumpHeight; }
@@ -97,6 +99,8 @@ enum ClawState
     ClawState_Dying,
     ClawState_HoldingRope,
     ClawState_Frozen,
+    ClawState_Lifting,
+    ClawState_Throwing,
     ClawState_Idle
 };
 
@@ -108,6 +112,7 @@ class AmmoComponent;
 class PowerupComponent;
 class HealthComponent;
 class FollowableComponent;
+class PowderKegComponent;
 class ClawControllableComponent : 
     public ControllableComponent, 
     public AnimationObserver, 
@@ -154,6 +159,11 @@ public:
     // Feels abit hacky
     virtual bool IsClimbing() override;
 
+    virtual bool VIsCarryingObject() override { return m_CarriedKegId != INVALID_ACTOR_ID; }
+
+    // Lifts a powder keg in front of Claw, or throws the one he is carrying
+    void OnLift();
+
     bool IsHoldingRope() { return m_State == ClawState_HoldingRope; }
 
     void OnClawKilledEnemy(DamageType killDamageType, Actor* pKilledEnemyActor);
@@ -173,12 +183,22 @@ private:
     void SetCurrentPhysicsState();
     bool IsAttackingOrShooting();
 
+    // Use this for animations which have to look differently when Claw is carrying something
+    void SetMovementAnimation(const std::string& animationName);
+    void UpdateCarriedKeg();
+    void ThrowCarriedKeg();
+    Point GetKegReleasePosition(bool isThrown);
+
     bool m_bIsInBossFight;
 
     int m_TakeDamageDuration;
     int m_TakeDamageTimeLeftMs;
 
     int m_ThrowingTime;
+
+    // Actor IDs, because kegs can be destroyed at any time
+    uint32 m_KegToLiftId;
+    uint32 m_CarriedKegId;
 
     ClawState m_State;
     ClawState m_LastState;

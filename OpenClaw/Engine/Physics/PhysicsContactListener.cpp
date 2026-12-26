@@ -16,6 +16,7 @@
 #include "../Actor/Components/SteppingGroundComponent.h"
 #include "../Actor/Components/SpringBoardComponent.h"
 #include "../Actor/Components/ConveyorBeltComponent.h"
+#include "../Actor/Components/PowderKegComponent.h"
 #include "../Actor/Components/AuraComponents/AuraComponent.h"
 
 int numFootContacts = 0;
@@ -89,6 +90,37 @@ void TryCallActorLeftAgroRange(
         pFixtureB,
         agroFixtureType,
         false);
+}
+
+// Tells thrown powder keg that it hit something. Kegs which are not thrown ignore it.
+static void TryNotifyPowderKegImpact(b2Contact* pContact)
+{
+    b2Fixture* pKegFixture = pContact->GetFixtureA();
+    b2Fixture* pOtherFixture = pContact->GetFixtureB();
+    SWAP_IF_FIXTURE_B_EQUALS(pKegFixture, pOtherFixture, FixtureType_PowderKeg);
+    if (pKegFixture->GetUserData() != (void*)FixtureType_PowderKeg)
+    {
+        return;
+    }
+
+    // Contact is disabled when passing through one-way ground from below
+    // Keg's body ignores sensors (bullets destroy the keg on their own). Its impact sensor does not,
+    // because enemies are hit through a sensor, and it only collides with things the keg should hit.
+    if (!pContact->IsEnabled() || (pOtherFixture->IsSensor() && !pKegFixture->IsSensor()))
+    {
+        return;
+    }
+
+    Actor* pKegActor = static_cast<Actor*>(pKegFixture->GetBody()->GetUserData());
+    if (pKegActor == NULL)
+    {
+        return;
+    }
+
+    if (PowderKegComponent* pKegComponent = pKegActor->GetRawComponent<PowderKegComponent>())
+    {
+        pKegComponent->OnImpact();
+    }
 }
 
 static bool IsTriggerFixture(FixtureType fixtureType)
@@ -551,6 +583,8 @@ void PhysicsContactListener::BeginContact(b2Contact* pContact)
             }
         }
     }
+    // Thrown powder keg
+    TryNotifyPowderKegImpact(pContact);
 }
 
 //=====================================================================================================================

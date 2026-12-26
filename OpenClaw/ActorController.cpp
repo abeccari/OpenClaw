@@ -40,6 +40,12 @@ void ActorController::HandleAction(ActionType actionType)
             IEventMgr::Get()->VTriggerEvent(pClimbEvent);
             break;
         }
+        case ActionType_Lift:
+        {
+            shared_ptr<EventData_Actor_Lift> pEvent(new EventData_Actor_Lift(m_pControlledObject->VGetProperties()->GetActorId()));
+            IEventMgr::Get()->VTriggerEvent(pEvent);
+            break;
+        }
         case ActionType_Change_Ammo_Type:
         {
             shared_ptr<EventData_Request_Change_Ammo_Type> pEvent(new EventData_Request_Change_Ammo_Type(m_pControlledObject->VGetProperties()->GetActorId()));
@@ -162,6 +168,13 @@ bool ActorController::VOnKeyDown(SDL_Keycode key)
             HandleAction(ActionType_Change_Ammo_Type);
             return true;
         }
+    }
+
+    // Key repeat has to be ignored, holding the key would lift the keg and immediately throw it
+    const SDL_Keycode liftKey = g_pApp->GetControlOptions()->useAlternateControls ? SDLK_f : SDLK_z;
+    if (key == liftKey && !m_InputKeys[key])
+    {
+        HandleAction(ActionType_Lift);
     }
 
     m_InputKeys[key] = true;

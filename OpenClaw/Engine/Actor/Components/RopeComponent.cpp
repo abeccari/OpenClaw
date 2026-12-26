@@ -257,11 +257,17 @@ void RopeComponent::VOnActorEnteredTrigger(Actor* pActorWhoEntered, FixtureType 
     {
         return;
     }
-    m_TimeStanceAttach = 0;
 
     shared_ptr<ClawControllableComponent> pClawComponent =
         MakeStrongPtr(pActorWhoEntered->GetComponent<ClawControllableComponent>());
     assert(pClawComponent != nullptr);
+
+    // Hands are full
+    if (pClawComponent->VIsCarryingObject())
+    {
+        return;
+    }
+    m_TimeStanceAttach = 0;
 
     if (pClawComponent->IsHoldingRope())
     {

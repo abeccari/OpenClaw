@@ -525,7 +525,8 @@ void PhysicsComponent::VUpdate(uint32 msDiff)
     
     if (m_pControllableComponent)
     {
-        if (!m_IsClimbing && !IsInAir() && m_ClimbingSpeed.y > DBL_EPSILON &&
+        if (!m_pControllableComponent->VIsCarryingObject() &&
+            !m_IsClimbing && !IsInAir() && m_ClimbingSpeed.y > DBL_EPSILON &&
             (GetVelocity().y < 0.1 || IsOnGround()))
         {
             m_pControllableComponent->OnDuck();
@@ -1032,7 +1033,7 @@ void PhysicsComponent::RequestClimb(Point climbMovement)
 {
     m_ClimbingSpeed = climbMovement;
 
-    if (!m_IsClimbing)
+    if (!m_IsClimbing && !m_pControllableComponent->VIsCarryingObject())
     {
         if (AttachToLadder())
         {
