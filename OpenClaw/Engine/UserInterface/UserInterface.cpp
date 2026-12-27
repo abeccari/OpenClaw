@@ -891,7 +891,18 @@ shared_ptr<ScreenElementMenuItem> ScreenElementMenuPage::GetActiveMenuItem()
 
 bool ScreenElementMenuPage::MoveToMenuItemIdx(int oldIdx, int idxIncrement, bool playSound)
 {
-    if (m_MenuItems.empty())
+    // Some pages, e.g. game over screen, have only text. Looking for a button there would never end
+    bool hasFocusableItem = false;
+    for (shared_ptr<ScreenElementMenuItem> pMenuItem : m_MenuItems)
+    {
+        if (pMenuItem->CanBeFocused())
+        {
+            hasFocusableItem = true;
+            break;
+        }
+    }
+
+    if (!hasFocusableItem)
     {
         return false;
     }
