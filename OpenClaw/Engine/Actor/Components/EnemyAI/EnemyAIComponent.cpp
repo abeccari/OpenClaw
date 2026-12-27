@@ -223,9 +223,15 @@ bool EnemyAIComponent::VCanResistDamage(DamageType damageType, Point impactPoint
             MakeStrongPtr(m_pOwner->GetComponent<ParryEnemyAIStateComponent>());
         assert(pParryStateComponent);
 
-        assert(GetCurrentState() != NULL);
+        // Boss has no active state while he is not fighting, e.g. when Claw dies and the dynamite
+        // he had thrown explodes afterwards. Such hits are always blocked
+        BaseEnemyAIStateComponent* pCurrentState = GetCurrentState();
+        if (pCurrentState == NULL)
+        {
+            return true;
+        }
 
-        return pParryStateComponent->CanParry(damageType, GetCurrentState()->VGetStateType());
+        return pParryStateComponent->CanParry(damageType, pCurrentState->VGetStateType());
     }
 
     return false;
